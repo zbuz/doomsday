@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Doomsday</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #e8f4f8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Segoe UI', sans-serif;
+      color: #4a5568;
+    }
+
+    h1 {
+      font-size: 3rem;
+      font-weight: 800;
+      color: #b08050;
+      letter-spacing: 4px;
+      text-shadow: 2px 2px 0 #d4a87a, 4px 4px 0 #e8c9a0;
+      margin-bottom: 8px;
+    }
+
+    #subtitle {
+      font-size: 0.95rem;
+      color: #90aab8;
+      margin-bottom: 16px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    #hud {
+      display: flex;
+      gap: 32px;
+      margin-bottom: 12px;
+      font-size: 1rem;
+      color: #6a8898;
+      font-weight: 600;
+    }
+
+    #hud span { background: #d6eaf5; padding: 4px 14px; border-radius: 20px; }
+
+    canvas {
+      border-radius: 16px;
+      box-shadow: 0 8px 32px rgba(100,140,180,0.18);
+      background: #f0f8ff;
+      display: block;
+    }
+
+    #overlay {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    .btn {
+      padding: 12px 36px;
+      border: none;
+      border-radius: 30px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: transform 0.1s, box-shadow 0.1s;
+    }
+    .btn:active { transform: scale(0.97); }
+
+    #startBtn {
+      background: #7ec8e3;
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(126,200,227,0.4);
+    }
+    #startBtn:hover { background: #5bb8d6; }
+
+    #difficulty {
+      display: flex;
+      gap: 10px;
+    }
+
+    .diff-btn {
+      padding: 8px 22px;
+      border: 2px solid #aad4e8;
+      border-radius: 20px;
+      background: #fff;
+      color: #5a8898;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .diff-btn.active, .diff-btn:hover {
+      background: #7ec8e3;
+      color: #fff;
+      border-color: #7ec8e3;
+    }
+
+    #message {
+      font-size: 1.6rem;
+      font-weight: 700;
+      color: #c47a5a;
+    }
+
+    #controls-hint {
+      font-size: 0.8rem;
+      color: #a0b8c8;
+      margin-top: 4px;
+    }
+
+    #wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+
+<h1>DOOMSDAY</h1>
+<p id="subtitle">Survive the Falling Rocks</p>
+
+<div id="hud">
+  <span>Score: <b id="scoreDisplay">0</b></span>
+  <span>Lives: <b id="livesDisplay">3</b></span>
+  <span>Level: <b id="levelDisplay">1</b></span>
+</div>
+
+<div id="wrapper">
+  <canvas id="gameCanvas" width="480" height="560"></canvas>
+
+  <div id="overlay">
+    <div id="message">Ready?</div>
+    <div id="difficulty">
+      <button class="diff-btn active" data-diff="easy">Easy</button>
+      <button class="diff-btn" data-diff="medium">Medium</button>
+      <button class="diff-btn" data-diff="hard">Hard</button>
+    </div>
+    <button class="btn" id="startBtn">PLAY</button>
+    <p id="controls-hint">Arrow Keys or A / D to move</p>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const messageEl = document.getElementById('message');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const livesDisplay = document.getElementById('livesDisplay');
+const levelDisplay = document.getElementById('levelDisplay');
+
+const W = canvas.width, H = canvas.height;
+
+// ── Difficulty configs ──────────────────────────────────────────
+const DIFFICULTIES = {
+  easy:   { rockSpeed: 2.2, spawnRate: 90,  maxRocks: 4,  speedInc: 0.15 },
+  medium: { rockSpeed: 3.5, spawnRate: 60,  maxRocks: 6,  speedInc: 0.25 },
+  hard:   { rockSpeed: 5.0, spawnRate: 36,  maxRocks: 9,  speedInc: 0.40 },
+};
+
+let difficulty = 'easy';
+let cfg = DIFFICULTIES[difficulty];
+
+// ── Game state ──────────────────────────────────────────────────
+let rocks = [], score = 0, lives = 3, frame = 0, gameLevel = 1;
+let running = false, hitCooldown = 0;
+
+const player = {
+  x: W / 2, y: H - 60,
+  w: 30, h: 50,
+  speed: 5,
+  moving: { left: false, right: false }
+};
+
+// ── Rock colours (light palette) ───────────────────────────────
+const ROCK_COLORS = ['#c9b8a8','#bdb0a0','#d6c9b8','#c0a88a','#b8c0c8'];
+
+// ── Difficulty selector ────────────────────────────────────────
+document.querySelectorAll('.diff-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    difficulty = btn.dataset.diff;
+    cfg = DIFFICULTIES[difficulty];
+  });
+});
+
+// ── Input ──────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft'  || e.key === 'a') player.moving.left  = true;
+  if (e.key === 'ArrowRight' || e.key === 'd') player.moving.right = true;
+});
+document.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft'  || e.key === 'a') player.moving.left  = false;
+  if (e.key === 'ArrowRight' || e.key === 'd') player.moving.right = false;
+});
+
+// Touch/swipe support
+let touchX = null;
+canvas.addEventListener('touchstart', e => { touchX = e.touches[0].clientX; });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const dx = e.touches[0].clientX - touchX;
+  player.x = Math.max(player.w/2, Math.min(W - player.w/2, player.x + dx));
+  touchX = e.touches[0].clientX;
+}, { passive: false });
+
+// ── Spawn rock ─────────────────────────────────────────────────
+function spawnRock() {
+  const size = 18 + Math.random() * 22;
+  rocks.push({
+    x: size + Math.random() * (W - size * 2),
+    y: -size,
+    r: size,
+    speed: cfg.rockSpeed + Math.random() * 1.5,
+    color: ROCK_COLORS[Math.floor(Math.random() * ROCK_COLORS.length)],
+    rotation: 0,
+    rotSpeed: (Math.random() - 0.5) * 0.08,
+    sides: 5 + Math.floor(Math.random() * 4)
+  });
+}
+
+// ── Draw polygon rock ──────────────────────────────────────────
+function drawRock(rock) {
+  ctx.save();
+  ctx.translate(rock.x, rock.y);
+  ctx.rotate(rock.rotation);
+  ctx.beginPath();
+  for (let i = 0; i < rock.sides; i++) {
+    const angle = (i / rock.sides) * Math.PI * 2;
+    const jitter = rock.r * (0.75 + 0.25 * Math.sin(i * 3.7));
+    const px = Math.cos(angle) * jitter;
+    const py = Math.sin(angle) * jitter;
+    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = rock.color;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // highlight
+  ctx.beginPath();
+  ctx.arc(-rock.r * 0.25, -rock.r * 0.25, rock.r * 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fill();
+  ctx.restore();
+}
+
+// ── Draw person ────────────────────────────────────────────────
+function drawPlayer() {
+  const x = player.x, y = player.y;
+  const flash = hitCooldown > 0 && Math.floor(hitCooldown / 4) % 2 === 0;
+  const alpha = flash ? 0.35 : 1;
+  ctx.globalAlpha = alpha;
+
+  // Shadow
+  ctx.beginPath();
+  ctx.ellipse(x, y + player.h/2 + 4, 14, 5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.10)';
+  ctx.fill();
+
+  // Legs (animated walk)
+  const legSwing = running ? Math.sin(frame * 0.25) * 8 : 0;
+  ctx.strokeStyle = '#8ab4d0';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  // left leg
+  ctx.beginPath();
+  ctx.moveTo(x - 5, y + 16);
+  ctx.lineTo(x - 8 - legSwing, y + 32);
+  ctx.stroke();
+  // right leg
+  ctx.beginPath();
+  ctx.moveTo(x + 5, y + 16);
+  ctx.lineTo(x + 8 + legSwing, y + 32);
+  ctx.stroke();
+
+  // Body
+  ctx.fillStyle = '#a8d8ea';
+  ctx.beginPath();
+  ctx.roundRect(x - 12, y - 12, 24, 30, 6);
+  ctx.fill();
+
+  // Arms
+  ctx.strokeStyle = '#8ab4d0';
+  ctx.lineWidth = 4;
+  // left arm
+  ctx.beginPath();
+  ctx.moveTo(x - 11, y - 4);
+  ctx.lineTo(x - 20 + legSwing, y + 8);
+  ctx.stroke();
+  // right arm
+  ctx.beginPath();
+  ctx.moveTo(x + 11, y - 4);
+  ctx.lineTo(x + 20 - legSwing, y + 8);
+  ctx.stroke();
+
+  // Head
+  ctx.fillStyle = '#ffe0c8';
+  ctx.beginPath();
+  ctx.arc(x, y - 20, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#f0c8a8';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Eyes
+  ctx.fillStyle = '#5a3a2a';
+  ctx.beginPath(); ctx.arc(x - 4, y - 21, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + 4, y - 21, 2, 0, Math.PI * 2); ctx.fill();
+
+  // Mouth (worried)
+  ctx.strokeStyle = '#5a3a2a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y - 14, 4, 0.2, Math.PI - 0.2);
+  ctx.stroke();
+
+  ctx.globalAlpha = 1;
+}
+
+// ── Draw background ────────────────────────────────────────────
+function drawBackground() {
+  // Sky gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#d8ecf8');
+  grad.addColorStop(1, '#f0f8e8');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Ground
+  ctx.fillStyle = '#c8e0b0';
+  ctx.fillRect(0, H - 24, W, 24);
+  ctx.fillStyle = '#b0cc98';
+  ctx.fillRect(0, H - 24, W, 4);
+
+  // Clouds (decorative, static)
+  drawCloud(60,  50, 0.5);
+  drawCloud(340, 30, 0.6);
+  drawCloud(200, 80, 0.4);
+}
+
+function drawCloud(x, y, opacity) {
+  ctx.globalAlpha = opacity;
+  ctx.fillStyle = '#fff';
+  [[0,0,28],[22,−8,20],[44,0,24],[-16,4,18]].forEach(([dx,dy,r]) => {
+    ctx.beginPath();
+    ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+// ── Collision: circle vs AABB player ──────────────────────────
+function checkCollision(rock) {
+  const px = player.x - player.w / 2;
+  const py = player.y - player.h / 2;
+  const nearX = Math.max(px, Math.min(rock.x, px + player.w));
+  const nearY = Math.max(py, Math.min(rock.y, py + player.h));
+  const dx = rock.x - nearX, dy = rock.y - nearY;
+  return dx * dx + dy * dy < (rock.r * 0.75) ** 2;
+}
+
+// ── Game loop ──────────────────────────────────────────────────
+function update() {
+  if (!running) return;
+  frame++;
+
+  // Move player
+  if (player.moving.left)  player.x = Math.max(player.w/2, player.x - player.speed);
+  if (player.moving.right) player.x = Math.min(W - player.w/2, player.x + player.speed);
+
+  // Spawn rocks
+  const currentSpawnRate = Math.max(18, cfg.spawnRate - gameLevel * 4);
+  if (frame % currentSpawnRate === 0 && rocks.length < cfg.maxRocks + gameLevel) {
+    spawnRock();
+  }
+
+  // Update rocks
+  const currentSpeed = cfg.rockSpeed + gameLevel * cfg.speedInc;
+  rocks.forEach(r => {
+    r.y += r.speed * (currentSpeed / cfg.rockSpeed);
+    r.rotation += r.rotSpeed;
+  });
+
+  // Remove off-screen rocks & add score
+  rocks = rocks.filter(r => {
+    if (r.y - r.r > H) { score++; return false; }
+    return true;
+  });
+
+  // Level up every 10 rocks dodged
+  gameLevel = 1 + Math.floor(score / 10);
+
+  // Collisions
+  if (hitCooldown > 0) {
+    hitCooldown--;
+  } else {
+    for (let r of rocks) {
+      if (checkCollision(r)) {
+        lives--;
+        hitCooldown = 60;
+        rocks = rocks.filter(rk => rk !== r);
+        if (lives <= 0) { endGame(); return; }
+        break;
+      }
+    }
+  }
+
+  // Update HUD
+  scoreDisplay.textContent = score;
+  livesDisplay.textContent = '♥'.repeat(lives);
+  levelDisplay.textContent = gameLevel;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  rocks.forEach(drawRock);
+  drawPlayer();
+}
+
+function gameLoop() {
+  if (!running) return;
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// ── Start / End ────────────────────────────────────────────────
+function startGame() {
+  cfg = DIFFICULTIES[difficulty];
+  rocks = [];
+  score = 0;
+  lives = 3;
+  frame = 0;
+  gameLevel = 1;
+  hitCooldown = 0;
+  player.x = W / 2;
+  player.moving.left = player.moving.right = false;
+
+  scoreDisplay.textContent = 0;
+  livesDisplay.textContent = '♥♥♥';
+  levelDisplay.textContent = 1;
+
+  overlay.style.display = 'none';
+  running = true;
+  requestAnimationFrame(gameLoop);
+}
+
+function endGame() {
+  running = false;
+  overlay.style.display = 'flex';
+  messageEl.innerHTML = `Game Over!<br><span style="font-size:1rem;color:#90aab8">Score: ${score} &nbsp;|&nbsp; Level: ${gameLevel}</span>`;
+  startBtn.textContent = 'PLAY AGAIN';
+}
+
+startBtn.addEventListener('click', startGame);
+</script>
+</body>
+</html>

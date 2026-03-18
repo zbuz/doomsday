@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"d:/Work Space/claude code/doomsday/.claude/auto-commit.py\"",
+            "statusMessage": "Committing changes to git..."
+          }
+        ]
+      }
+    ]
+  }
+}
